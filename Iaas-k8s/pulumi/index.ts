@@ -1,5 +1,6 @@
 import * as awsInfra from "./src/core/aws-infra.js";
 import * as gcpInfra from "./src/core/gcp-infra.js";
+import * as azureInfra from "./src/core/azure.infra.js";
 import * as pulumi from "@pulumi/pulumi";
 import * as k8s from "@pulumi/kubernetes";
 import * as path from "path";
@@ -86,8 +87,13 @@ function setupInfrastructure() {
       pulumi.log.info(
         "GCP GKE cluster deployment initiated for dedicated cluster."
       );
+    } else if (cloudProvider === "azure") {
+      cluster = azureInfra.createAksCluster(`${companyName}-rafiki`, stack);
+      pulumi.log.info(
+        "Azure AKS cluster deployment initiated for dedicated cluster."
+      );
     } else {
-      throw new Error("Invalid cloudProvider. Must be 'aws' or 'gcp'.");
+      throw new Error("Invalid cloudProvider. Must be 'aws', 'gcp' or 'azure'.");
     }
   } else if (deploymentType === "shared") {
     // For shared deployments, look for existing cluster first, create if not found
@@ -144,8 +150,32 @@ function setupInfrastructure() {
         }
       });
       pulumi.log.info("GCP GKE shared cluster lookup initiated.");
+    } else if (cloudProvider === "azure") {
+      const lookupResult = azureInfra.lookupSharedAksClusterSync(
+        sharedClusterName
+      );
+
+      cluster = lookupResult.apply((result) => {
+        if (result.exists && result.kubeconfig) {
+          pulumi.log.info(
+            `Using existing shared Azure AKS cluster: ${sharedClusterName}`
+          );
+          return {
+            kubeconfig: result.kubeconfig,
+            clusterName: result.clusterName,
+            resourceGroupName: result.resourceGroupName,
+            region: result.region,
+          };
+        } else {
+          pulumi.log.info(
+            `Creating new shared Azure AKS cluster: ${sharedClusterName}`
+          );
+          return azureInfra.createAksCluster(sharedClusterName, stack);
+        }
+      });
+      pulumi.log.info("Azure AKS shared cluster lookup initiated.");
     } else {
-      throw new Error("Invalid cloudProvider. Must be 'aws' or 'gcp'.");
+      throw new Error("Invalid cloudProvider. Must be 'aws', 'gcp' or 'azure'.");
     }
   } else {
     throw new Error("Invalid deploymentType. Must be 'dedicated' or 'shared'.");
@@ -211,8 +241,13 @@ const deploymentOutputs = pulumi
       k8sProvider = new k8s.Provider("k8s-provider-gcp", {
         kubeconfig: clusterData.kubeconfig,
       });
+    } else if (cloudProvider === "azure") {
+      // Azure: use kubeconfig from clusterData
+      k8sProvider = new k8s.Provider("k8s-provider-azure", {
+        kubeconfig: clusterData.kubeconfig,
+      });
     } else {
-      throw new Error("Invalid cloudProvider. Must be 'aws' or 'gcp'.");
+      throw new Error("Invalid cloudProvider. Must be 'aws', 'gcp' or 'azure'.");
     }
 
     // Prepare Helm values and resolve bundled chart path only
@@ -341,11 +376,14 @@ const deploymentOutputs = pulumi
     if (cloudProvider === "aws") {
       // For AWS, return a placeholder that can be resolved later
       ingressIpOutput = pulumi.output("pending-aws-alb");
-    } else {
+    } else if (cloudProvider === "gcp") {
       // For GCP, use the static IP name
       ingressIpOutput = pulumi.output(
         clusterData.staticIpName || "pending-gcp-ip"
       ) as pulumi.Output<string>;
+    } else if (cloudProvider === "azure") {
+      // Azure doesn't create a static IP here; return a placeholder (resource group name)
+      ingressIpOutput = pulumi.output(clusterData.resourceGroupName).apply((v: any) => (v ? String(v) : "pending-azure-rg")) as pulumi.Output<string>;
     }
 
     return {
@@ -379,12 +417,19 @@ export const clusterInfo = deploymentOutputs.apply((outputs: any) => {
         vpcId: clusterData.vpcId,
         region: clusterData.region,
       }
-    : {
+    : cloudProvider === "gcp"
+    ? {
         provider: "gcp",
         clusterName: clusterData.clusterName,
         project: clusterData.gcpProject,
         zone: clusterData.gcpZone,
         staticIpName: clusterData.staticIpName,
+      }
+    : {
+        provider: "azure",
+        clusterName: clusterData.clusterName,
+        resourceGroupName: clusterData.resourceGroupName,
+        region: clusterData.region,
       };
 });
 
@@ -442,7 +487,7 @@ export const dnsInfo = deploymentOutputs.apply((outputs: any) => {
           },
         ],
       };
-    } else {
+    } else if (cloudProvider === "aws") {
       return {
         provider: "aws",
         domains: [ilpDomain, authDomain],
@@ -450,6 +495,17 @@ export const dnsInfo = deploymentOutputs.apply((outputs: any) => {
         dnsRecords: [
           { type: "CNAME", domain: ilpDomain, target: ingressIp || "pending" },
           { type: "CNAME", domain: authDomain, target: ingressIp || "pending" },
+        ],
+      };
+    } else {
+      // Azure or unknown providers: provide resource group info and placeholders
+      return {
+        provider: "azure",
+        domains: [ilpDomain, authDomain],
+        resourceGroupName: ingressIp || "pending",
+        dnsRecords: [
+          { type: "A", domain: ilpDomain, target: "[Get IP from Azure Load Balancer]" },
+          { type: "A", domain: authDomain, target: "[Get IP from Azure Load Balancer]" },
         ],
       };
     }

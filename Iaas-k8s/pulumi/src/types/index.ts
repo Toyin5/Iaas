@@ -46,8 +46,8 @@ export interface DeploymentOptions {
   enableRollback?: boolean;
   timeout?: number; // in seconds
   // Enhanced cloud configuration
-  cloudProvider?: "aws" | "gcp";
-  cloudConfig?: AwsCloudConfig | GcpCloudConfig;
+  cloudProvider?: "aws" | "gcp" | "azure";
+  cloudConfig?: AwsCloudConfig | GcpCloudConfig | AzureCloudConfig;
   autoSetupConfig?: boolean; // Automatically setup Pulumi config
   // Namespace-based deployment support
   namespace?: string; // Kubernetes namespace for the deployment
@@ -131,7 +131,16 @@ export interface GcpCloudConfig {
   credentials?: string; // Path to service account JSON
 }
 
-export type CloudConfig = AwsCloudConfig | GcpCloudConfig;
+export interface AzureCloudConfig {
+  subscriptionId: string;
+  resourceGroupName: string;
+  location?: string;
+  tenantId?: string;
+  clientId?: string;
+  clientSecret?: string;
+}
+
+export type CloudConfig = AwsCloudConfig | GcpCloudConfig | AzureCloudConfig;
 
 export interface DeploymentResult {
   success: boolean;
@@ -276,6 +285,7 @@ export interface ClusterLookupResult {
   clusterName?: string;
   staticIpName?: string; // GCP specific
   vpcId?: string; // AWS specific
+  resourceGroupName?: string; // Azure specific
   region?: string;
   zone?: string;
   project?: string;

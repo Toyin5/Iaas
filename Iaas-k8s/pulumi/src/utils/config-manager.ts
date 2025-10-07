@@ -10,7 +10,7 @@ import { validateAndProcessSecrets } from "./validation.js";
 
 export interface PulumiConfigSetup {
   stackName: string;
-  cloudProvider: "aws" | "gcp";
+  cloudProvider: "aws" | "gcp" | "azure";
   companyName: string;
   cloudConfig: CloudConfig;
   secretsJson: string;
